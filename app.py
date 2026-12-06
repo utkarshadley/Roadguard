@@ -171,8 +171,16 @@ def plotly_style(fig):
 
 
 # ------------------------- DATA -------------------------
-DATA_PATH = Path("data/clean_state_accidents.csv")
-BLACKSPOT_PATH = Path("data/meerut_blackspots_geocoded.csv")
+def _find(name):
+    """Looks in data/ first, then next to app.py (works if files were uploaded without folders)."""
+    base = Path(__file__).parent
+    for p in (base / "data" / name, base / name, Path("data") / name, Path(name)):
+        if p.exists():
+            return p
+    return base / "data" / name
+
+DATA_PATH = _find("clean_state_accidents.csv")
+BLACKSPOT_PATH = _find("meerut_blackspots_geocoded.csv")
 
 @st.cache_data
 def load_data():
@@ -556,7 +564,7 @@ if page == "01 | THE DRIVE":
     st.subheader("AI Road Hazard Scan (pothole detection)")
     st.caption("Upload a road photo to detect potholes. Image-based demo, not continuous live camera monitoring. Speed breaker detection is planned as future work.")
 
-    MODEL_PATH = Path(__file__).parent / "models" / "best.pt"
+    MODEL_PATH = next((p for p in (Path(__file__).parent / "models" / "best.pt", Path(__file__).parent / "best.pt") if p.exists()), Path(__file__).parent / "models" / "best.pt")
 
     @st.cache_resource
     def load_model():
