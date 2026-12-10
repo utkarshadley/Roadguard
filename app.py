@@ -369,7 +369,7 @@ with st.sidebar.expander("🛠 System check"):
     st.write(f"{_ok(DATA_PATH.exists())} accident CSV · {_ok(BLACKSPOT_PATH.exists())} hazard CSV")
     st.write(f"{_ok(email_settings())} email secrets configured")
 
-LIVE_HTML = """
+LIVE_HTML = r"""
 <!doctype html><html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -538,7 +538,7 @@ function stopAll(){
 </script></body></html>
 """
 
-LIVE_CAM_HTML = """<!doctype html><html><head>
+LIVE_CAM_HTML = r"""<!doctype html><html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap">
 <style>
