@@ -218,6 +218,7 @@ page = st.sidebar.radio("MISSION CHAPTERS", [
     "02 | CITY RISK MAP",
     "03 | REPORT TO REPAIR",
     "LIVE GPS ALERT",
+    "LIVE CAMERA DETECT",
     "04 | FOR THE COUNTRY",
     "DATA EXPLORER"
 ])
@@ -351,6 +352,22 @@ def send_complaint_email(cfg, msg):
             s.login(cfg["sender"], cfg["app_password"].replace(" ", ""))
             s.send_message(msg)
 # ------------------------- END HELPERS -------------------------
+
+with st.sidebar.expander("🛠 System check"):
+    import sys, importlib
+    _ok = lambda b: "✅" if b else "❌"
+    st.write(f"Python {sys.version.split()[0]} · Streamlit {st.__version__}")
+    for _mod in ("ultralytics", "torch", "cv2", "streamlit_js_eval", "geopy"):
+        try:
+            _m = importlib.import_module(_mod)
+            st.write(f"✅ {_mod} {getattr(_m, '__version__', '')}")
+        except Exception as _e:
+            st.write(f"❌ {_mod}: {type(_e).__name__}: {str(_e)[:140]}")
+    _base = Path(__file__).parent
+    _mp = next((p for p in (_base / "models" / "best.pt", _base / "best.pt") if p.exists()), None)
+    st.write(f"{_ok(_mp)} model best.pt" + (f" ({_mp.stat().st_size/1e6:.1f} MB)" if _mp else " not found"))
+    st.write(f"{_ok(DATA_PATH.exists())} accident CSV · {_ok(BLACKSPOT_PATH.exists())} hazard CSV")
+    st.write(f"{_ok(email_settings())} email secrets configured")
 
 LIVE_HTML = """
 <!doctype html><html><head>
@@ -521,6 +538,230 @@ function stopAll(){
 </script></body></html>
 """
 
+LIVE_CAM_HTML = """<!doctype html><html><head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap">
+<style>
+:root{--card:#FFFFFF;--ink:#202124;--muted:#5F6368;--line:#DADCE0;--blue:#1A73E8;--blue-ink:#FFFFFF;--chip:#E8F0FE;--shadow:0 1px 3px rgba(60,64,67,.3),0 4px 8px 3px rgba(60,64,67,.15)}
+:root[data-theme="dark"]{--card:#202124;--ink:#E8EAED;--muted:#9AA0A6;--line:#3C4043;--blue:#8AB4F8;--blue-ink:#202124;--chip:#303134;--shadow:0 1px 3px rgba(0,0,0,.6),0 4px 8px 3px rgba(0,0,0,.35)}
+*{box-sizing:border-box}
+body{margin:0;background:transparent;color:var(--ink);font-family:Roboto,Arial,sans-serif}
+.stage{position:relative;height:min(74vh,640px);min-height:380px;border-radius:14px;overflow:hidden;background:#101114;box-shadow:var(--shadow)}
+video,#img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#101114}
+#img{display:none}
+#ov{position:absolute;inset:0;width:100%;height:100%}
+#top{position:absolute;z-index:5;top:10px;left:10px;right:10px;display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:24px;background:var(--card);box-shadow:var(--shadow)}
+#top .dot{width:11px;height:11px;border-radius:50%;background:#9AA0A6;flex:none}
+#top.live .dot{background:#34A853;box-shadow:0 0 0 4px rgba(52,168,83,.25)}
+#top .t1{font-weight:500;font-size:14px;line-height:1.2}#top .t2{font-size:12px;color:var(--muted)}
+#nav{position:absolute;z-index:6;top:62px;left:10px;right:10px;display:none;align-items:center;gap:12px;padding:10px 14px;border-radius:14px;color:#fff;box-shadow:var(--shadow)}
+#nav .ic{font-size:30px}#nav .big{font-size:24px;font-weight:700;line-height:1.05}#nav .sub{font-size:13px;opacity:.95}
+#nav.z1{background:#F9AB00;color:#202124}#nav.z2{background:#E8710A}#nav.z3{background:#D93025;animation:pulse .6s infinite alternate}
+@keyframes pulse{from{box-shadow:0 0 0 0 rgba(217,48,37,.6)}to{box-shadow:0 0 0 12px rgba(217,48,37,0)}}
+#idle{position:absolute;inset:0;z-index:4;display:flex;align-items:center;justify-content:center;text-align:center;color:#E8EAED;padding:24px;font-size:15px;line-height:1.5}
+.panel{background:var(--card);border-radius:14px;box-shadow:var(--shadow);padding:12px 14px;margin:10px 2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,.btn{font-family:inherit;font-size:14px;font-weight:500;border-radius:999px;padding:10px 16px;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--blue)}
+button.primary{background:var(--blue);color:var(--blue-ink);border-color:var(--blue)}
+.stat{min-width:70px}.stat b{display:block;font-size:20px;line-height:1.1}.stat small{color:var(--muted);font-size:11.5px}
+.sl{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;margin-top:10px}.sl input{flex:1;accent-color:var(--blue)}
+.log{margin-top:8px;font-size:13px}.log .it{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid var(--line)}
+.log a{color:var(--blue);text-decoration:none;font-weight:500}.muted{color:var(--muted);font-size:12.5px}
+#prog{height:4px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:8px;display:none}#prog i{display:block;height:100%;width:0;background:var(--blue)}
+</style></head><body>
+<div class="stage">
+  <video id="v" playsinline muted autoplay></video><img id="img" alt="">
+  <canvas id="ov"></canvas>
+  <div id="idle">Camera off.<br>Phone ko holder mein road ki taraf lagao, phir <b>&nbsp;Start camera&nbsp;</b> dabao.</div>
+  <div id="top"><span class="dot"></span><div><div class="t1" id="t1">AI hazard detection is off</div><div class="t2" id="t2">Model not loaded yet</div></div></div>
+  <div id="nav"><div class="ic">&#9888;</div><div><div class="big" id="nb"></div><div class="sub" id="ns"></div></div></div>
+</div>
+<div class="panel">
+  <div class="row">
+    <button class="primary" id="bStart" onclick="toggleCam()">&#9654; Start camera</button>
+    <label class="btn" for="file">&#128247; Test with a photo</label><input id="file" type="file" accept="image/*" style="display:none">
+    <button id="bSnd" onclick="toggleSound()">&#128266; Sound on</button>
+  </div>
+  <div id="prog"><i id="pb"></i></div>
+  <div class="row" style="margin-top:12px">
+    <div class="stat"><b id="sMs">&mdash;</b><small>ms / frame</small></div>
+    <div class="stat"><b id="sN">0</b><small>detected now</small></div>
+    <div class="stat"><b id="sLog">0</b><small>saved hazards</small></div>
+    <div class="stat"><b id="sGps">off</b><small>GPS</small></div>
+  </div>
+  <div class="sl"><span>Confidence</span><input id="conf" type="range" min="15" max="80" value="40"><b id="cv">0.40</b></div>
+  <div class="muted" style="margin-top:8px">Distance zone is an estimate from where the box sits in the frame (lower = closer). Phone ko windshield ke paas fix karke use karo. Drive karte waqt screen ko touch mat karo.</div>
+</div>
+<div class="panel">
+  <div class="row" style="justify-content:space-between"><b>Auto-detected hazards (GPS tagged)</b><span><button onclick="dl()">&#11015; CSV</button> <button onclick="clearLog()">Clear</button></span></div>
+  <div class="log" id="log"><div class="muted">Abhi koi hazard save nahi hua.</div></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.all.min.js"></script>
+<script>
+const DARK=__DARK__, MODEL_BASE="__MODEL_BASE__", S=512;
+document.documentElement.dataset.theme=DARK?'dark':'light';
+const NAMES=['Pothole','Speed breaker'];
+const $=id=>document.getElementById(id);
+let sess=null, stream=null, running=false, snd=true, gps=null, wl=null, watchId=null, still=null;
+let hist=[], lastAlert={}, lastLogged={}, log=[];
+try{log=JSON.parse(localStorage.getItem('rg_log')||'[]')}catch(e){}
+
+/* ---------- model loading (2 parts, cached on the phone) ---------- */
+async function fetchPart(name,cache,cb){
+  const url=MODEL_BASE+name; let r=cache&&await cache.match(url);
+  if(!r){ r=await fetch(url); if(!r.ok) throw new Error('Model download failed: '+url+' ('+r.status+')'); if(cache) await cache.put(url,r.clone()); }
+  return new Uint8Array(await r.arrayBuffer());
+}
+async function loadModel(){
+  if(sess) return;
+  $('prog').style.display='block'; $('t2').textContent='Downloading AI model (first time only, ~43 MB)...';
+  let cache=null; try{cache=await caches.open('roadguard-model-v1')}catch(e){}
+  const a=await fetchPart('rg_model.part1',cache); $('pb').style.width='45%';
+  const b=await fetchPart('rg_model.part2',cache); $('pb').style.width='80%';
+  const buf=new Uint8Array(a.length+b.length); buf.set(a,0); buf.set(b,a.length);
+  ort.env.wasm.wasmPaths='https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
+  let lastErr=null;
+  for(const ep of ['webgpu','wasm']){
+    try{
+      $('t2').textContent='Starting AI ('+ep+')...';
+      const s=await ort.InferenceSession.create(buf,{executionProviders:[ep],graphOptimizationLevel:'all'});
+      await s.run({[s.inputNames[0]]:new ort.Tensor('float32',new Float32Array(3*S*S),[1,3,S,S])});   // warm-up doubles as a self-test
+      s._ep=ep; sess=s; break;
+    }catch(e){lastErr=e;sess=null;}
+  }
+  if(!sess) throw lastErr||new Error('Could not start the AI engine');
+  $('pb').style.width='100%'; setTimeout(()=>$('prog').style.display='none',600);
+}
+
+/* ---------- inference ---------- */
+const work=document.createElement('canvas'); work.width=work.height=S; const wctx=work.getContext('2d',{willReadFrequently:true});
+function iou(a,b){const x1=Math.max(a.x1,b.x1),y1=Math.max(a.y1,b.y1),x2=Math.min(a.x2,b.x2),y2=Math.min(a.y2,b.y2);const i=Math.max(0,x2-x1)*Math.max(0,y2-y1);return i/((a.x2-a.x1)*(a.y2-a.y1)+(b.x2-b.x1)*(b.y2-b.y1)-i+1e-9);}
+async function detect(src,sw,sh){
+  const r=Math.min(S/sw,S/sh), nw=Math.round(sw*r), nh=Math.round(sh*r), ox=Math.floor((S-nw)/2), oy=Math.floor((S-nh)/2);
+  wctx.fillStyle='rgb(114,114,114)'; wctx.fillRect(0,0,S,S); wctx.drawImage(src,0,0,sw,sh,ox,oy,nw,nh);
+  const px=wctx.getImageData(0,0,S,S).data, n=S*S, f=new Float32Array(3*n);
+  for(let i=0,j=0;i<n;i++,j+=4){f[i]=px[j]/255;f[n+i]=px[j+1]/255;f[2*n+i]=px[j+2]/255;}
+  const t0=performance.now();
+  const out=await sess.run({[sess.inputNames[0]]:new ort.Tensor('float32',f,[1,3,S,S])});
+  const d=out[sess.outputNames[0]].data, N=out[sess.outputNames[0]].dims[2], thr=+$('conf').value/100, c=[];
+  for(let i=0;i<N;i++){
+    const s0=d[4*N+i], s1=d[5*N+i], s=Math.max(s0,s1); if(s<thr) continue;
+    const cx=d[i],cy=d[N+i],w=d[2*N+i],h=d[3*N+i];
+    c.push({cls:s1>s0?1:0,conf:s,x1:(cx-w/2-ox)/r,y1:(cy-h/2-oy)/r,x2:(cx+w/2-ox)/r,y2:(cy+h/2-oy)/r});
+  }
+  c.sort((a,b)=>b.conf-a.conf); const keep=[];
+  for(const b of c){ if(keep.every(k=>k.cls!==b.cls||iou(k,b)<0.45)) keep.push(b); if(keep.length>=10) break; }
+  keep.forEach(b=>{b.x1=Math.max(0,b.x1);b.y1=Math.max(0,b.y1);b.x2=Math.min(sw,b.x2);b.y2=Math.min(sh,b.y2);});
+  return {boxes:keep,ms:performance.now()-t0};
+}
+
+/* ---------- drawing ---------- */
+const ov=$('ov'), octx=ov.getContext('2d');
+function draw(boxes,sw,sh){
+  const W=ov.clientWidth,H=ov.clientHeight,dpr=window.devicePixelRatio||1; if(ov.width!==W*dpr){ov.width=W*dpr;ov.height=H*dpr;}
+  octx.setTransform(dpr,0,0,dpr,0,0); octx.clearRect(0,0,W,H);
+  const k=Math.min(W/sw,H/sh), ox=(W-sw*k)/2, oy=(H-sh*k)/2;
+  boxes.forEach(b=>{
+    const col=b.cls===0?'#EA4335':'#F9AB00', x=ox+b.x1*k,y=oy+b.y1*k,w=(b.x2-b.x1)*k,h=(b.y2-b.y1)*k;
+    octx.lineWidth=3;octx.strokeStyle=col;octx.strokeRect(x,y,w,h);
+    const t=NAMES[b.cls]+' '+Math.round(b.conf*100)+'%  '+b.zone.label; octx.font='500 13px Roboto,Arial';
+    const tw=octx.measureText(t).width+12; octx.fillStyle=col; octx.fillRect(x,Math.max(0,y-22),tw,22);
+    octx.fillStyle=b.cls===0?'#fff':'#202124'; octx.fillText(t,x+6,Math.max(15,y-6));
+  });
+}
+function zoneOf(b,sh){const y=b.y2/sh; return y>=0.86?{z:3,label:'VERY CLOSE'}:y>=0.70?{z:2,label:'CLOSE'}:{z:1,label:'AHEAD'};}
+
+/* ---------- alerts ---------- */
+let ac=null;
+function beep(n,f){if(!snd)return;try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();for(let k=0;k<n;k++){const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=f;o.connect(g);g.connect(ac.destination);const t=ac.currentTime+k*.2;g.gain.setValueAtTime(.2,t);g.gain.exponentialRampToValueAtTime(.001,t+.15);o.start(t);o.stop(t+.16);}}catch(e){}}
+function say(t){if(snd&&'speechSynthesis' in window){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(t));}}
+function toggleSound(){snd=!snd;$('bSnd').innerHTML=snd?'&#128266; Sound on':'&#128263; Sound off';}
+let navT=null;
+function banner(b){
+  const n=$('nav'); n.className='z'+b.zone.z; n.style.display='flex';
+  $('nb').textContent=NAMES[b.cls]+' '+b.zone.label.toLowerCase();
+  $('ns').textContent=b.zone.z===3?'Slow down now!':b.zone.z===2?'Slow down':'Road par dhyan rakho';
+  clearTimeout(navT); navT=setTimeout(()=>n.style.display='none',2200);
+}
+function handle(boxes){
+  hist.push(boxes.map(b=>b.cls)); if(hist.length>3) hist.shift();
+  const now=Date.now(); let top=null;
+  boxes.forEach(b=>{ const seen=hist.filter(h=>h.includes(b.cls)).length; b.confirmed=seen>=2||running===false; if(b.confirmed&&(!top||b.zone.z>top.zone.z||(b.zone.z===top.zone.z&&b.conf>top.conf))) top=b; });
+  if(!top) return;
+  banner(top);
+  const key=top.cls+'-'+top.zone.z;
+  if(!lastAlert[key]||now-lastAlert[key]>4000){
+    lastAlert[key]=now; beep(top.zone.z,top.zone.z===3?1100:880);
+    say((top.cls===0?'Pothole':'Speed breaker')+' ahead.'+(top.zone.z>=2?' Slow down.':'')); if(navigator.vibrate) navigator.vibrate(top.zone.z===3?[200,100,200]:120);
+  }
+  // save a GPS-tagged record (once per hazard: same class, >25 m from the last saved one, or 20 s apart)
+  if(running&&gps){
+    const lg=lastLogged[top.cls];
+    if(!lg||dist(lg.lat,lg.lon,gps.lat,gps.lon)>25||now-lg.t>20000){
+      lastLogged[top.cls]={lat:gps.lat,lon:gps.lon,t:now};
+      log.unshift({t:new Date().toISOString(),cls:NAMES[top.cls],conf:+top.conf.toFixed(2),lat:+gps.lat.toFixed(6),lon:+gps.lon.toFixed(6),acc:Math.round(gps.acc||0),kmh:gps.kmh}); log=log.slice(0,200); saveLog();
+    }
+  }
+}
+function dist(a,b,c,d){const R=6371000,r=x=>x*Math.PI/180,dl=r(c-a),dn=r(d-b),x=Math.sin(dl/2)**2+Math.cos(r(a))*Math.cos(r(c))*Math.sin(dn/2)**2;return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));}
+function saveLog(){try{localStorage.setItem('rg_log',JSON.stringify(log))}catch(e){} renderLog();}
+function renderLog(){
+  $('sLog').textContent=log.length; const el=$('log');
+  el.innerHTML=log.length?log.slice(0,8).map(x=>'<div class="it"><span>'+(x.cls==='Pothole'?'&#128308;':'&#128993;')+' <b>'+x.cls+'</b> <span class="muted">'+Math.round(x.conf*100)+'% &bull; '+new Date(x.t).toLocaleTimeString()+'</span></span>'+(x.lat?'<a target="_blank" href="https://www.google.com/maps?q='+x.lat+','+x.lon+'">Map &#8599;</a>':'<span class="muted">no GPS</span>')+'</div>').join(''):'<div class="muted">Abhi koi hazard save nahi hua.</div>';
+}
+function clearLog(){log=[];lastLogged={};saveLog();}
+function dl(){const rows=['time,type,confidence,lat,lon,accuracy_m,speed_kmh'].concat(log.map(x=>[x.t,x.cls,x.conf,x.lat,x.lon,x.acc,x.kmh].join(',')));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}));a.download='roadguard_detected_hazards.csv';a.click();}
+
+/* ---------- GPS ---------- */
+function startGPS(){ if(!navigator.geolocation||watchId!==null) return;
+  watchId=navigator.geolocation.watchPosition(p=>{gps={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy,kmh:p.coords.speed!=null?Math.round(p.coords.speed*3.6):null};$('sGps').textContent=gps.kmh!=null?gps.kmh+' km/h':'on';},e=>{$('sGps').textContent='blocked';},{enableHighAccuracy:true,maximumAge:1000,timeout:20000});}
+function stopGPS(){if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null;} gps=null; $('sGps').textContent='off';}
+
+/* ---------- camera loop ---------- */
+function status(live,a,b){$('top').classList.toggle('live',live);$('t1').textContent=a;$('t2').textContent=b;}
+async function toggleCam(){ if(running){stopCam();return;} await startCam(); }
+async function startCam(){
+  try{
+    $('bStart').disabled=true; await loadModel();
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
+    const v=$('v'); v.srcObject=stream; await v.play(); $('img').style.display='none'; v.style.display='block'; $('idle').style.display='none';
+    try{wl=await navigator.wakeLock.request('screen')}catch(e){}
+    running=true; hist=[]; startGPS(); $('bStart').innerHTML='&#9209; Stop camera'; $('bStart').disabled=false;
+    status(true,'AI detection is ON','Engine: '+sess._ep+' • looking for potholes and speed breakers'); loop();
+  }catch(e){
+    $('bStart').disabled=false; status(false,'Could not start',(e.name==='NotAllowedError'?'Camera permission blocked: browser mein Camera allow karo. ':'')+(e.message||e));
+  }
+}
+function stopCam(){ running=false; if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} try{wl&&wl.release()}catch(e){} stopGPS();
+  octx.clearRect(0,0,ov.width,ov.height); $('nav').style.display='none'; $('idle').style.display='flex'; $('bStart').innerHTML='&#9654; Start camera'; status(false,'AI hazard detection is off','Camera stopped'); }
+async function loop(){
+  const v=$('v'); while(running){
+    if(v.readyState>=2&&v.videoWidth){
+      let r; try{ r=await detect(v,v.videoWidth,v.videoHeight);}catch(e){status(false,'AI error',e.message||String(e));running=false;break;}
+      r.boxes.forEach(b=>b.zone=zoneOf(b,v.videoHeight)); draw(r.boxes,v.videoWidth,v.videoHeight); handle(r.boxes);
+      $('sMs').textContent=Math.round(r.ms); $('sN').textContent=r.boxes.length;
+    }
+    await new Promise(res=>setTimeout(res,30));
+  }
+}
+$('conf').oninput=e=>{$('cv').textContent=(e.target.value/100).toFixed(2); if(!running&&still) runStill();};
+$('file').onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  try{ if(running) stopCam(); await loadModel(); const im=$('img'); im.src=URL.createObjectURL(f); await im.decode(); still=im;
+    $('v').style.display='none'; im.style.display='block'; $('idle').style.display='none'; await runStill(); }catch(err){status(false,'Could not test photo',err.message||err);}
+};
+async function runStill(){
+  const im=still; const r=await detect(im,im.naturalWidth,im.naturalHeight); r.boxes.forEach(b=>b.zone=zoneOf(b,im.naturalHeight));
+  draw(r.boxes,im.naturalWidth,im.naturalHeight); $('sMs').textContent=Math.round(r.ms); $('sN').textContent=r.boxes.length;
+  status(false,'Photo test',r.boxes.length?(r.boxes.length+' hazard(s) found'):'Nothing detected • confidence kam karke dekho');
+  if(r.boxes.length){const b=r.boxes[0]; banner(b);}
+}
+renderLog();
+</script></body></html>
+"""
+
+MODEL_BASE_URL = "https://raw.githubusercontent.com/utkarshadley/Roadguard/main/"   # repo folder holding rg_model.part1 / rg_model.part2
+
 # ------------------------- CHAPTER 1 -------------------------
 if page == "01 | THE DRIVE":
     hero("CHAPTER 01 • DRIVER EXPERIENCE","THE DRIVE","Know the road ahead. RoadGuard turns road-risk information into timely driver awareness.")
@@ -584,8 +825,11 @@ if page == "01 | THE DRIVE":
                     from PIL import Image
                     from collections import Counter
                     model = load_model()
-                    image = Image.open(img).convert("RGB")
-                    result = model(image, conf=conf_thr)
+                    from PIL import ImageOps
+                    image = ImageOps.exif_transpose(Image.open(img)).convert("RGB")   # phone photos: fix rotation
+                    image.thumbnail((1280, 1280))                                      # big phone photos: save memory
+                    with st.spinner("Detecting potholes..."):
+                        result = model(image, conf=conf_thr, imgsz=640, verbose=False)
                     plotted = result[0].plot()[:, :, ::-1]  # BGR to RGB
                     st.image(plotted, caption="Detections", width="stretch")
                     names = result[0].names
@@ -596,7 +840,10 @@ if page == "01 | THE DRIVE":
                     else:
                         rg_box("warn", "No pothole detected. Try lowering the confidence slider.")
                 except Exception as e:
-                    rg_box("err", f"Detection failed: {e}")
+                    import traceback
+                    rg_box("err", f"Detection failed: {type(e).__name__}: {e}")
+                    with st.expander("Technical details (send this to the developer)"):
+                        st.code(traceback.format_exc())
 # ------------------------- CHAPTER 2 -------------------------
 elif page == "02 | CITY RISK MAP":
     hero("CHAPTER 02 • RISK INTELLIGENCE","CITY RISK MAP","Explore accident patterns, compare states and inspect mapped Meerut hazard candidates.")
@@ -790,6 +1037,15 @@ elif page == "LIVE GPS ALERT":
                "Prototype: do not use while driving.")
     components.html(LIVE_HTML.replace("__DARK__", "true" if dark else "false").replace("__HAZARDS__", json.dumps(_hz)),
                     height=700, scrolling=False)
+
+# ------------------------- LIVE CAMERA DETECT -------------------------
+elif page == "LIVE CAMERA DETECT":
+    hero("AUTO DETECTION • CAMERA","LIVE CAMERA DETECT",
+         "Mount the phone on the dashboard. RoadGuard watches the road and warns you before a pothole or speed breaker.")
+    rg_box("warn", "Prototype: fix the phone in a holder before driving and do not touch the screen while the vehicle is moving. "
+                   "First start downloads the AI model once (about 43 MB) and keeps it on the phone.")
+    components.html(LIVE_CAM_HTML.replace("__DARK__", "true" if dark else "false").replace("__MODEL_BASE__", MODEL_BASE_URL),
+                    height=1250, scrolling=True)
 
 # ------------------------- CHAPTER 4 -------------------------
 elif page == "04 | FOR THE COUNTRY":
