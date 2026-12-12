@@ -368,6 +368,16 @@ with st.sidebar.expander("🛠 System check"):
     st.write(f"{_ok(_mp)} model best.pt" + (f" ({_mp.stat().st_size/1e6:.1f} MB)" if _mp else " not found"))
     st.write(f"{_ok(DATA_PATH.exists())} accident CSV · {_ok(BLACKSPOT_PATH.exists())} hazard CSV")
     st.write(f"{_ok(email_settings())} email secrets configured")
+    try:
+        _sec = st.secrets["email"]
+        _have = sorted(str(k) for k in _sec.keys())
+        _need = [k for k in ("sender", "app_password", "receiver") if k not in _have]
+        st.write("Secrets [email] found. Keys: " + (", ".join(_have) or "none"))
+        if _need:
+            st.write("❌ Missing keys: " + ", ".join(_need) + " (names must match exactly, lowercase)")
+    except Exception as _e:
+        st.write(f"❌ Secrets problem: {type(_e).__name__}: {str(_e)[:160]}")
+        st.write("Check: heading must be exactly [email]; use normal straight quotes \" \" (not curly); save, then Reboot app.")
 
 LIVE_HTML = r"""
 <!doctype html><html><head>
